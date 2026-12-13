@@ -89,8 +89,6 @@ WHERE condition(s)
 ORDER BY column, … ASC/DESC
 LIMIT num_limit OFFSET num_offset;
 */
-
-SELECT * FROM employees;
 -- ==========================================
 -- Step 3: CIFC Deliberate Variations
 -- ==========================================
