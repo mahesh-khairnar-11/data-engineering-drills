@@ -1,7 +1,40 @@
 -- ==================================================================================
--- DAY 04 Active Recall Daily Warmup (Recall all Previous Days) [December 12/12/2026]
+-- DAY 04 Active Recall Daily Warmup (Recall all Previous Days) [December 17/12/2026]
 -- ==================================================================================
 
+-- ==================================================================================
+-- Baseline Syntax 
+-- ==================================================================================
+/*
+-- JOINS -- 
+SELECT
+    a.col_1,
+    b.col_2
+FROM table_a AS a
+LEFT JOIN table_b AS b          -- Swap for INNER / RIGHT / FULL OUTER JOIN
+    ON a.id = b.matching_id
+WHERE a.status = 'active'
+ORDER BY a.col_1 ASC NULLS LAST -- Postgres-specific NULL sorting control
+LIMIT 10 OFFSET 0;
+
+-- Pattern A: Hierarchy (Employee -> Manager in one table)
+SELECT
+    emp.name AS employee_name,
+    mgr.name AS manager_name
+FROM employees AS emp
+LEFT JOIN employees AS mgr
+    ON emp.manager_id = mgr.id;
+
+-- Pattern B: Unique Pairs (e.g., finding duplicate emails without self-matches)
+SELECT
+    a.id AS id_1,
+    b.id AS id_2,
+    a.email
+FROM users AS a
+INNER JOIN users AS b
+    ON a.email = b.email
+   AND a.id < b.id; -- Prevents matching a row to itself or mirroring pairs (1,2) & (2,1)
+*/
 -- ==================================================================================
 -- Clarification Practice AND in ON vs Where In ON (For Joins)
 -- ==================================================================================
@@ -226,3 +259,65 @@ are not 'SETTLED' (only FAILED or PENDING WIRE payouts count). Return every merc
   WHERE (m.merchant_id IS NOT NULL AND p.payout_id IS NULL)  OR (p.status != 'SETTLED' AND p.channel = 'WIRE' AND m.merchant_id IS NULL)
   ORDER BY p.amount_usd DESC NULLS LAST, m.country ASC, m.merchant_name ASC
   LIMIT 3 OFFSET 1;
+
+  -- =========================================================================================
+  -- Practice Questions on SELF JOIN -1- Hierarchy -2- Unique Pairs 
+  -- =========================================================================================
+  -- Practice Tables 
+  CREATE TABLE pipelines (
+    pipeline_id INT PRIMARY KEY,
+    pipeline_name VARCHAR(50) NOT NULL,
+    owner_team VARCHAR(30),
+    upstream_pipeline_id INT
+);
+
+CREATE TABLE job_runs (
+    run_id INT PRIMARY KEY,
+    pipeline_id INT,
+    status VARCHAR(20),
+    duration_sec INT
+);
+
+INSERT INTO pipelines (pipeline_id, pipeline_name, owner_team, upstream_pipeline_id) VALUES
+(1, 'ingest_orders',     'core_de',   NULL),
+(2, 'clean_orders',      'core_de',   1),
+(3, 'build_sales_mart',  'analytics', 2),
+(4, 'ingest_clicks',     'growth',    NULL),
+(5, 'build_funnel_mart', 'analytics', 4),
+(6, 'legacy_sync',       NULL,        NULL);
+
+INSERT INTO job_runs (run_id, pipeline_id, status, duration_sec) VALUES
+(101, 1,  'success', 120),
+(102, 1,  'failed',   45),
+(103, 2,  'failed',   30),
+(104, 3,  'success', 210),
+(105, 4,  'success',  90),
+(106, 99, 'failed',   15);
+
+-- Full Table Display
+SELECT * FROM pipelines;
+SELECT * FROM job_runs;
+-- ======================================================================
+--  🔗 Pipeline Lineage: Output every pipeline's pipeline_name alongside the name
+--  of its direct upstream dependency (upstream_name). Root pipelines with no upstream 
+--  dependency must still appear in the result.
+
+SELECT p.pipeline_name AS pipeline_name,
+       u.pipeline_name AS upstream_name
+FROM pipelines AS p 
+LEFT JOIN pipelines AS u 
+ON  p.upstream_pipeline_id = u.pipeline_id;
+
+-- 🤝 Shared-Team Pairs: Find every unique pair of distinct pipelines owned by 
+-- the same owner_team, returning owner_team, pipeline_1, and pipeline_2. Exclude 
+-- self-matches and mirrored duplicates (e.g., do not return both (A, B) and (B, A)).
+
+SELECT a.owner_team AS owner_team,
+       a.pipeline_name AS pipeline_1,
+       b.pipeline_name AS pipeline_2
+FROM pipelines a 
+INNER JOIN pipelines b 
+ON a.owner_team = b.owner_team
+AND a.pipeline_id < b.pipeline_id;
+
+SELECT * FROM pipelines
