@@ -164,7 +164,7 @@ SELECT e.task_name AS task, c.task_name AS downstream_task
 FROM etl_tasks as e 
 LEFT JOIN etl_tasks as c 
 ON e.task_id = c.upstream_task_id
--- ORDER BY e.task_id ASC;
+ORDER BY e.task_id ASC;
 
 -- 2) Unique Same-Team Pairs: Return task_a and task_b (both showing task_name) for
 -- every unique pair of distinct tasks owned by the same owner_team, with no self-matches 
@@ -364,12 +364,390 @@ SELECT pipeline_name,
        (MOD(clock_offset,4)) AS offset_mod_4
 FROM job_logs;
 
+-- ===========================================================================
+-- Create the Practice Table  - FOR TOPIC 3 - 
+-- ===========================================================================
+
+-- ============================================================================
+-- TOPIC 3/5: NULL Propagation & Guards (COALESCE, NULLIF)
+-- Quick rules:
+--   1. Any arithmetic with NULL returns NULL (even 0 * NULL).
+--   2. COALESCE(a, b, ...) returns the first non-NULL value; 0 is NOT NULL.
+--   3. NULLIF(a, b) returns NULL if a = b, otherwise returns a.
+-- ============================================================================
+
+DROP TABLE IF EXISTS ad_campaigns;
+
+CREATE TEMP TABLE ad_campaigns (
+    campaign_id INT PRIMARY KEY,
+    campaign_name TEXT,
+    domestic_rev NUMERIC(12, 2),
+    intl_rev NUMERIC(12, 2),
+    clicks INT,
+    impressions INT,
+    custom_budget NUMERIC(10, 2),
+    default_budget NUMERIC(10, 2),
+    latency_ms INT
+);
+
+INSERT INTO ad_campaigns VALUES
+    (1, 'launch_q1',      120000.00, 80000.00,  450, 10000, 5000.00, 3000.00, 120),
+    (2, 'local_promo',     45000.00,     NULL,  120,  4000,    NULL, 2500.00,  85),
+    (3, 'paused_test',         0.00,     0.00,    0,     0,    NULL,    NULL,  -1),
+    (4, 'beta_push',           NULL, 15000.00,   30,     0, 1000.00, 2000.00, 210),
+    (5, 'brand_retarget',  90000.00,     NULL, NULL,  5000,    0.00, 4000.00,  -1);
+
+SELECT * FROM ad_campaigns;
+
+-- Step 0: Run your pre-inspection / profiling queries here first.
+SELECT column_name, data_type, is_nullable  FROM information_schema.columns WHERE table_name = 'ad_campaigns' ORDER BY ORDINAL_POSITION;
+SELECT * FROM ad_campaigns LIMIT 5; -- (Preview the dataset)
+SELECT COUNT(*) AS total_rows, COUNT(custom_budget), MAX(latency_ms) AS MAX_latency, MIN(latency_ms) AS MIN_latency FROM ad_campaigns;
+-- USE pg_typeof(column_name) to identify the datatypes of that columns , Use Explain (Analyze, Buffers) For large datasets 
+-- ==========================================================================================
+-- 1. Additive Guard + Priority Fallback (COALESCE & the 0 Trap):
+-- Return campaign_name, total_rev (domestic_rev + intl_rev, treating missing
+-- regional revenue as 0), and effective_budget (custom_budget -> default_budget -> 1000.00).
+-- Prediction check: Before running, predict effective_budget for 'brand_retarget' and why.
+SELECT campaign_name, 
+       (COALESCE(domestic_rev,0) + COALESCE(intl_rev,0))  AS total_rev,
+       COALESCE(custom_budget,default_budget,1000.00) AS effective_budget
+FROM ad_campaigns;
+
+-- 2. Safe Division (NULLIF) + Fallback Trade-Off:
+-- Return campaign_name, exact NUMERIC ctr_pct = (clicks / impressions) * 100
+-- guarded so impressions = 0 returns NULL, and safe_ctr_pct wrapping that with COALESCE(..., 0).
+-- Audit check: Comparing 'paused_test' and 'brand_retarget', what diagnostic info disappears when NULL becomes 0?
+SELECT campaign_name,
+       (CAST(clicks AS NUMERIC) / NULLIF(impressions, 0))* 100 AS ctr_pct,
+       COALESCE((CAST(clicks AS NUMERIC)/NULLIF(impressions,0))* 100,0) AS safe_ctr_pct
+FROM ad_campaigns;
 
 
+-- 3. Sentinel Cleaning Before Math (NULLIF):
+-- Failed telemetry probes write -1 into latency_ms. Return campaign_name, latency_ms,
+-- and exact NUMERIC latency_sec (dividing by 1000) so -1 evaluates to NULL instead of -0.001.
+SELECT campaign_name, 
+       latency_ms,
+       CAST(NULLIF(latency_ms,-1)AS NUMERIC)/1000 AS latency_sec
+FROM ad_campaigns;
+SELECT * FROM ad_campaigns;
 
+-- ===========================================================================
+-- Create the Practice Table  - FOR TOPIC 4 - 
+-- ===========================================================================
+-- ============================================================================
+-- TOPIC 4/5: Rounding, Truncation & Magnitude (ROUND, CEIL, FLOOR, TRUNC, ABS)
+-- ============================================================================
 
+DROP TABLE IF EXISTS billing_ledger;
 
+CREATE TEMP TABLE billing_ledger (
+    entry_id INT PRIMARY KEY,
+    account_name TEXT,
+    usage_gb NUMERIC(10, 4),
+    unit_price NUMERIC(10, 4),
+    fx_rate DOUBLE PRECISION,
+    actual_spend NUMERIC(10, 2),
+    budget_spend NUMERIC(10, 2),
+    adjustment NUMERIC(10, 2)
+);
+
+INSERT INTO billing_ledger VALUES
+    (1, 'acme_prod',    12.1000, 0.2500, 83.4567, 105.00, 100.00,  2.50),
+    (2, 'beta_dev',      0.0001, 0.2500, 83.4567,  92.50, 100.00, -2.50),
+    (3, 'gamma_stage',  12.0000, 0.3333, 83.4567, 100.00, 100.00, -2.30),
+    (4, 'delta_ml',     15.8000, 0.2500, 83.4567, 118.40, 100.00,  2.30),
+    (5, 'epsilon_test',  3.5000, 0.1450, 83.4567,  80.00, 100.00,  3.50);
+
+SELECT * FROM billing_ledger;
+-- Step 0: Profile billing_ledger (check which column is DOUBLE PRECISION).
+SELECT column_name, data_type, numeric_scale, numeric_precision 
+FROM information_schema.columns 
+WHERE table_name = 'billing_ledger' 
+ORDER BY ORDINAL_POSITION;
+-- fx_rate column is double precision 
+SELECT * FROM billing_ledger LIMIT 5;  -- (Preview the dataset)
+SELECT COUNT(*) AS total_rows, COUNT(unit_price), MAX(unit_price) AS MAX_unit_price, MIN(unit_price) AS MIN_unit_price FROM billing_ledger;
+-- USE pg_typeof(column_name) to identify the datatypes of that columns , Use Explain (Analyze, Buffers) For large datasets 
+-- ==================================================================================================================================
+-- 1. Billing Tiers (CEIL) + Negative Number Behavior (FLOOR vs. TRUNC vs. ROUND):
+-- Storage bills per started whole GB (e.g., 0.0001 GB -> 1 GB, 12.0000 GB -> 12 GB).
+-- Return account_name, usage_gb, billed_gb, adjustment,
+-- adj_floor, adj_trunc, and adj_round (rounded to 0 decimal places).
+-- Prediction check: Before running, predict adj_floor, adj_trunc, and adj_round
+-- for 'gamma_stage' (-2.30) and 'beta_dev' (-2.50).
+SELECT account_name, 
+       usage_gb, 
+       CEIL(usage_gb) AS billed_gb, 
+       adjustment, 
+       FLOOR(adjustment) AS adj_floor, 
+       TRUNC(adjustment) AS adj_trunc, 
+       ROUND(adjustment) AS adj_round
+FROM billing_ledger;
+
+-- 2. The 2-Arg ROUND Float Trap + Final-Boundary Rounding:
+-- Compute exact NUMERIC inr_cost = (usage_gb * unit_price * fx_rate) rounded to 2 decimals.
+-- Do NOT round intermediate usd_cost before multiplying by fx_rate.
+-- Return account_name, inr_cost, and pg_typeof(inr_cost) AS cost_type.
+-- Audit check: Why does calling ROUND(usage_gb * unit_price * fx_rate, 2) directly fail?
+SELECT account_name,
+       ROUND(usage_gb*unit_price*CAST(fx_rate AS NUMERIC),2) AS inr_cost,
+       pg_typeof(ROUND(usage_gb*unit_price*CAST(fx_rate AS NUMERIC),2)) AS cost_type
+FROM billing_ledger;
+SELECT * FROM billing_ledger;
+
+-- 3. Unsigned Variance & Threshold Filtering (ABS + WHERE Alias Scope):
+-- Find accounts whose actual_spend differed from budget_spend by STRICTLY more than 5.00
+-- in EITHER direction (overspent or underspent).
+-- Return account_name, signed variance (actual_spend - budget_spend),
+-- abs_variance, and pct_error = ROUND((ABS(actual_spend - budget_spend) / budget_spend) * 100, 2),
+-- ordered by abs_variance DESC.
+-- Check: Why can't you write WHERE abs_variance > 5.00 ?
+SELECT account_name,
+       (actual_spend - budget_spend) AS signed_variance,
+       ABS(actual_spend - budget_spend) AS abs_variance,
+       ROUND((ABS(actual_spend - budget_spend)/ NULLIF(budget_spend,0)) * 100, 2) AS pct_error
+FROM billing_ledger
+WHERE  ABS(actual_spend - budget_spend)> 5.00
+ORDER BY abs_variance DESC;
+
+SELECT * FROM billing_ledger;
+-- ============================================================================
+-- TOPIC 5/5: Alias Scope (CTEs), GREATEST/LEAST, & CASE WHEN
+-- ============================================================================
+
+DROP TABLE IF EXISTS pipeline_sla;
+
+CREATE TEMP TABLE pipeline_sla (
+    job_id INT PRIMARY KEY,
+    job_name TEXT,
+    p95_sec NUMERIC(8, 2),
+    sla_limit_sec NUMERIC(8, 2),
+    retry_sec NUMERIC(8, 2),
+    cost_usd NUMERIC(8, 2)
+);
+
+INSERT INTO pipeline_sla VALUES
+    (1, 'ingest_orders',   42.50,  60.00,  NULL,  1.20),
+    (2, 'transform_rev',  135.00, 120.00, 15.00,  8.50),
+    (3, 'export_ml',       60.00,  60.00,  0.00,  3.00),
+    (4, 'backfill_logs',  310.00, 120.00, 45.00, 22.00),
+    (5, 'audit_check',      NULL,  30.00,  NULL,  0.00);
+
+SELECT * FROM pipeline_sla;
+
+-- Step 0: Profile pipeline_sla cleanly (use billing_ledger lessons: right table & aliases).
+SELECT column_name, data_type, numeric_scale, numeric_precision 
+FROM information_schema.columns 
+WHERE table_name = 'pipeline_sla' 
+ORDER BY ORDINAL_POSITION;
+SELECT * FROM pipeline_sla LIMIT 5;  -- (Preview the dataset)
+SELECT COUNT(*) AS total_rows, COUNT(retry_sec), MAX(retry_sec) AS MAX_retry_sec, MIN(retry_sec) AS MIN_retry_sec FROM pipeline_sla;
+-- USE pg_typeof(column_name) to identify the datatypes of that columns , Use Explain (Analyze, Buffers) For large datasets 
+-- ============================================================================================================  
+SELECT * FROM pipeline_sla;
+-- 1. Row-Wise Clamping & NULL Quirk (GREATEST / LEAST):
+-- Return job_name, p95_sec, sla_limit_sec, and
+-- overage_sec = GREATEST(p95_sec - sla_limit_sec, 0) so non-breaching jobs clamp to 0.
+-- Prediction check: What does overage_sec return for 'audit_check' in PostgreSQL,
+-- and why is that a portability trap if you move this query to MySQL?
+SELECT job_name,
+       p95_sec,
+       sla_limit_sec,
+       GREATEST(p95_sec - sla_limit_sec,0) AS overage_sec
+FROM pipeline_sla;
+-- postgres will return 0 for audit_check 
+-- However, MySQL or ANSI will return NULL because this platform infer that it can;t reason where value are null so return null due to uncertainity of what it the value 
+-- 2. Branch Ordering & IS NULL Guard (CASE WHEN):
+-- Return job_name, p95_sec, sla_limit_sec, and sla_status:
+--   - 'missing_telemetry' when p95_sec IS NULL
+--   - 'critical' when p95_sec > sla_limit_sec * 2
+--   - 'breached' when p95_sec > sla_limit_sec
+--   - 'ok' otherwise
+-- Audit check: What bug happens if you place 'breached' above 'critical'?
+SELECT job_name,
+       p95_sec,
+       sla_limit_sec,
+       CASE WHEN  p95_sec IS NULL  THEN 'missing_telemetry'
+            WHEN  p95_sec > sla_limit_sec * 2  THEN 'critical'
+            WHEN  p95_sec > sla_limit_sec  THEN 'breached'
+            ELSE 'ok'
+       END  AS sla_status
+FROM pipeline_sla;
+SELECT * FROM pipeline_sla;
+-- When evaluating nested, one-sided inequalities along a single continuum, conditional branches
+--  must be ordered monotonically from the most restrictive extreme inward toward the baseline. 
+-- Because sequential evaluation short-circuits on the first satisfied predicate, positioning a 
+-- broader condition ahead of a narrower one allows it to subsume the extreme range—prematurely
+--  intercepting qualifying values and relegating the stricter branch to unreachable dead code.
+--  Conversely, in SQL, `NULL` resides outside the continuum under three-valued logic 
+-- (yielding `UNKNOWN` rather than `TRUE`), so an explicit `IS NULL` check will not conflict 
+-- with numeric predicates—yet placing it first remains best practice so a catch-all `ELSE` never 
+-- silently absorbs missing data.    
+
+-- 3. Reusing Derived Expressions Cleanly (CTE + Alias Scope):
+-- In a CTE named job_metrics, compute:
+--   cost_per_min = ROUND(cost_usd / (NULLIF(p95_sec, 0) / 60), 2)
+-- In the outer query, select job_name, cost_per_min, and cost_tier
+-- ('high' when cost_per_min >= 4.00, 'moderate' otherwise),
+-- filter to WHERE cost_per_min >= 2.00, and order by cost_per_min DESC.
+-- Check: Why can the outer WHERE and CASE WHEN use cost_per_min directly here?
+WITH job_metrics AS (
+     SELECT job_name, (ROUND(cost_usd / (NULLIF(p95_sec, 0) / 60), 2)) AS cost_per_min
+     FROM pipeline_sla
+)
+SELECT job_name,
+       cost_per_min,
+       CASE WHEN cost_per_min >= 4.00 THEN 'high'
+            ELSE 'moderate'
+       END AS cost_tier
+FROM job_metrics
+WHERE cost_per_min  >= 2.00  
+ORDER BY cost_per_min DESC;
+-- In CTE's outer select are allowed to use alias in where 
+-- and select whereas non CTE query does not because  temperory table are creates regular input column (alias) for primary selection  
 
 -- =================================================================================================================
--- Baseline Query 
+-- BASELINE SYNTAX QUERIES — DAY 05 (Warmup Joins/NULLs + Lesson 9 Arithmetic & Expression Primitives)
 -- =================================================================================================================
+
+-- -----------------------------------------------------------------------------------------------------------------
+-- 0. DATA PROFILING BASELINE (Run first on any unfamiliar table)
+-- -----------------------------------------------------------------------------------------------------------------
+SELECT column_name, data_type, is_nullable, numeric_precision, numeric_scale
+FROM information_schema.columns
+WHERE table_name = 'target_table'
+ORDER BY ordinal_position;
+
+SELECT * FROM target_table LIMIT 5; -- Preview sample rows
+
+SELECT COUNT(*) AS total_rows,
+       COUNT(target_col) AS non_null_rows,       -- Compare with total_rows to spot NULLs
+       MIN(target_col) AS min_val,               -- Spot sentinels (e.g., -1, 0)
+       MAX(target_col) AS max_val
+FROM target_table;
+
+-- Check inferred expression type:  SELECT pg_typeof(expr);
+-- Inspect physical plan on scale:  EXPLAIN (ANALYZE, BUFFERS) SELECT ...;
+
+
+-- -----------------------------------------------------------------------------------------------------------------
+-- 1. JOINS, ANTI-JOINS, SELF-JOINS & NULL THREE-VALUED LOGIC (Warmup Topics 1–4)
+-- -----------------------------------------------------------------------------------------------------------------
+
+-- 1A. LEFT JOIN Filter Timing (ON vs. WHERE) + NULL-Safe Exclusion (IS DISTINCT FROM)
+SELECT l.id,
+       l.name,
+       r.child_id
+FROM left_table AS l
+LEFT JOIN right_table AS r
+    ON l.id = r.left_id
+   AND r.status = 'success'                      -- Filter RIGHT table in ON: keeps unmatched left rows as NULL
+-- AND l.tier = 'critical'                       -- Filter LEFT table in ON: keeps non-critical left rows with NULL right cols
+WHERE l.tier IS DISTINCT FROM 'excluded'         -- NULL-safe != (keeps NULL rows; standard != drops NULLs)
+  AND l.metric > 30;                             -- Standard comparison drops NULL rows (UNKNOWN in 3VL)
+
+-- 1B. Anti-Joins: Left Anti-Join (Orphans, no RIGHT JOIN) & Full Outer Anti-Join (Two-Way Mismatch Audit)
+-- Left Anti-Join (rows in A with no match in B — ALWAYS check B's non-nullable PK):
+SELECT a.id, a.fk_id
+FROM table_a AS a
+LEFT JOIN table_b AS b ON a.fk_id = b.id
+WHERE b.id IS NULL;
+
+-- Full Outer Anti-Join (unmatched rows from BOTH sides, excluding matched pairs):
+SELECT a.id AS a_id, b.id AS b_id
+FROM table_a AS a
+FULL OUTER JOIN table_b AS b ON a.id = b.a_id
+WHERE a.id IS NULL OR b.id IS NULL;
+
+-- 1C. Self-Joins: Hierarchy Fan-Out (Parent -> Child) & Unique Non-Mirrored Pairs
+-- Downstream children (LEFT JOIN keeps leaf nodes with NULL child; "=" is symmetric—swap column roles, not sides):
+SELECT parent.name AS task,
+       child.name AS downstream_task
+FROM nodes AS parent
+LEFT JOIN nodes AS child
+    ON parent.id = child.parent_id;
+
+-- Unique same-group pairs (a.id < b.id blocks self-matches AND mirrored duplicates; NULL keys never match on =):
+SELECT a.name AS item_a,
+       b.name AS item_b
+FROM nodes AS a
+INNER JOIN nodes AS b
+    ON a.group_col = b.group_col
+   AND a.id < b.id;                              -- Equivalent to putting a.id < b.id in WHERE for INNER JOIN
+
+
+-- -----------------------------------------------------------------------------------------------------------------
+-- 2. ARITHMETIC, MODULO, NULL GUARDS, ROUNDING & MAGNITUDE (Lesson 9 Topics 1–4 Combined)
+-- -----------------------------------------------------------------------------------------------------------------
+SELECT id,
+
+       -- [Topic 1] Intentional INT Division vs. Exact NUMERIC Casting & Exponentiation
+       int_a / int_b                                                      AS whole_quotient,     -- Truncates toward 0 (e.g., -7 / 2 = -3)
+       CAST(int_a AS NUMERIC) / int_b                                     AS exact_ratio_ansi,   -- ANSI preferred (cast operand BEFORE /)
+       int_a::NUMERIC / int_b                                             AS exact_ratio_pg,     -- PostgreSQL shorthand
+       POWER(CAST(base_int AS NUMERIC), 2)                                AS exact_pow_ansi,     -- ANSI; raw POWER(int, 2) or 1024^2 returns DOUBLE PRECISION
+       (base_int::NUMERIC ^ 2)                                            AS exact_pow_pg,       -- PG shorthand returning NUMERIC
+
+       -- [Topic 2] Modulo & Decomposition (ANSI MOD vs. PG %, works on INT & NUMERIC; preserves dividend sign)
+       duration_sec / 60                                                  AS full_minutes,       -- 60 * q + r = duration_sec
+       MOD(duration_sec, 60)                                              AS rem_sec_ansi,       -- ANSI; PG shorthand: duration_sec % 60
+       MOD(id, 4)                                                         AS worker_bucket,      -- Deterministic 0..N-1 sharding
+
+       -- [Topic 3] NULL Propagation Guards (COALESCE fallback + NULLIF zero-div & sentinel stripping)
+       COALESCE(part_a, 0) + COALESCE(part_b, 0)                          AS safe_sum,           -- Guard each operand; 0 is NOT NULL
+       COALESCE(custom_val, default_val, 1000.00)                         AS priority_fallback,  -- First non-NULL wins (0.00 stops fallback)
+       CAST(num AS NUMERIC) / NULLIF(denom, 0)                            AS safe_div_nullable,  -- Turns 0 -> NULL (preserves audit signal)
+       COALESCE(CAST(num AS NUMERIC) / NULLIF(denom, 0), 0)               AS safe_div_zeroed,    -- Coerces NULL -> 0 (hides 0/0 vs NULL/N)
+       CAST(NULLIF(raw_ms, -1) AS NUMERIC) / 1000                         AS clean_sentinel_sec, -- Strip sentinel in native type before cast
+
+       -- [Topic 4] Rounding, Truncation & Magnitude (Round ONLY at final boundary; 2-arg ROUND needs NUMERIC in PG)
+       CEIL(usage_gb)                                                     AS billed_gb,          -- Toward +inf (-2.3 -> -2, 0.0001 -> 1)
+       FLOOR(adjustment)                                                  AS adj_floor,          -- Toward -inf (-2.3 -> -3)
+       TRUNC(adjustment)                                                  AS adj_trunc,          -- Toward 0    (-2.3 -> -2)
+       ROUND(adjustment)                                                  AS adj_round_0dp,      -- PG NUMERIC: half away from 0 (-2.5 -> -3); FLOAT: half-to-even
+       ROUND(num_col * CAST(float_col AS NUMERIC), 2)                     AS exact_2dp_cost,     -- Cast DOUBLE PRECISION -> NUMERIC before 2-arg ROUND
+       ABS(actual_val - budget_val)                                       AS abs_variance        -- Unsigned distance for symmetric thresholds
+
+FROM source_metrics
+WHERE MOD(year_col, 2) = 0                       -- Parity filter (PG shorthand: year_col % 2 = 0)
+  AND MOD(weight_kg, 0.25) <> 0                  -- Exact NUMERIC increment violation check
+  AND ABS(actual_val - budget_val) > 5.00        -- Repeat expression in WHERE (runs before SELECT alias exists)
+ORDER BY abs_variance DESC;                      -- SELECT alias IS valid in ORDER BY (runs after SELECT)
+
+
+-- -----------------------------------------------------------------------------------------------------------------
+-- 3. ALIAS SCOPE (CTE), ROW-WISE CLAMPING & SHORT-CIRCUIT CASE WHEN (Lesson 9 Topic 5 Combined)
+-- -----------------------------------------------------------------------------------------------------------------
+-- Logical model: CTE output columns become regular input columns in outer FROM (usable in WHERE, CASE, SELECT, ORDER BY).
+-- Physical model (PG 12+): Single-reference non-recursive CTEs are inlined by the planner unless marked AS MATERIALIZED.
+WITH derived_metrics AS (
+    SELECT job_name,
+           p95_sec,
+           sla_limit_sec,
+           GREATEST(p95_sec - sla_limit_sec, 0)                           AS overage_sec,        -- Row-wise max (PG ignores NULL -> 0; MySQL/Oracle -> NULL)
+           LEAST(p95_sec, sla_limit_sec)                                  AS capped_sec,         -- Row-wise min (same PG vs. MySQL NULL trap)
+           ROUND(cost_usd / (NULLIF(p95_sec, 0) / 60), 2)                 AS cost_per_min        -- Computed once, reused cleanly below
+    FROM pipeline_sla
+)
+SELECT job_name,
+       overage_sec,
+       cost_per_min,
+
+       -- Searched CASE WHEN: IS NULL first (avoids ELSE absorbing NULL), then monotonic extreme -> baseline
+       CASE
+           WHEN p95_sec IS NULL              THEN 'missing_telemetry'    -- Never write CASE col WHEN NULL (= NULL is UNKNOWN)
+           WHEN p95_sec > sla_limit_sec * 2  THEN 'critical'             -- Strictest extreme FIRST (prevents subsumption/dead code)
+           WHEN p95_sec > sla_limit_sec      THEN 'breached'
+           ELSE 'ok'
+       END AS sla_status,                                                -- Alias ALWAYS goes after END
+
+       CASE
+           WHEN cost_per_min >= 4.00 THEN 'high'
+           ELSE 'moderate'
+       END AS cost_tier
+
+FROM derived_metrics
+WHERE cost_per_min >= 2.00                       -- Legal here because cost_per_min is a column from derived_metrics
+ORDER BY cost_per_min DESC;
