@@ -119,3 +119,16 @@ if __name__ == "__main__":
     assert can_upload_batch(512.0, 0.0, 1.0, True, True) is True
     assert can_upload_batch(0.0, 0.0, 0.0, True, True) is False
     assert can_upload_batch(1.0, 0.0, 0.0, True, True) is True
+
+FACE_CARDS = {"J":10,"K":10,"Q":10}
+NUMBERED_CARD =  ['2','3','4','5','6','7','8','9','10']
+
+def value_of_card(card):
+    if card in FACE_CARDS:
+        return card
+    if 'A' :
+        return 1 
+    if card in NUMBERED_CARD:
+        return int(card)
+
+print(value_of_card("3"))   
